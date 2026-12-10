@@ -29,6 +29,19 @@ PDF_HOSTS = {
     "www.jmlr.org",
     "pmc.ncbi.nlm.nih.gov",
     "research.cbs.dk",
+    "www.nber.org",
+    "bfi.uchicago.edu",
+}
+
+
+# 以出版 DOI 关联已核验的工作论文版本，避免仅按相似标题推定同一篇。
+VERIFIED_VERSIONS = {
+    "10.3982/ecta19367": (
+        ("https://www.nber.org/system/files/working_papers/w27845/w27845.pdf",
+         "NBER 工作论文版（No. 27845）"),
+        ("https://bfi.uchicago.edu/wp-content/uploads/2020/09/BFI_WP_2020130.pdf",
+         "芝加哥大学 BFI 工作论文版（2020-130）"),
+    ),
 }
 
 
@@ -94,7 +107,7 @@ def search_arxiv(query):
                 search_arxiv.next_request = time.monotonic() + 3
                 response = httpx.get(
                     "https://export.arxiv.org/api/query", params=params,
-                    timeout=httpx.Timeout(10, connect=5),
+                    timeout=httpx.Timeout(18, connect=5),
                 )
                 response.raise_for_status()
             break
@@ -239,6 +252,23 @@ def atomic_write(path, data):
         tmp.unlink(missing_ok=True)
 
 
+def pdf_version(url):
+    host = urlsplit(url).hostname
+    return {
+        "arxiv.org": "arXiv 预印本",
+        "export.arxiv.org": "arXiv 预印本",
+        "research.cbs.dk": "CBS 学校仓储公开版",
+        "pmc.ncbi.nlm.nih.gov": "PMC 存档版",
+    }.get(host, "公开全文（具体版本未核实）")
+
+
+def public_versions(paper):
+    primary = [(url, pdf_version(url)) for url in (paper.pdf, *paper.pdf_alternatives) if url]
+    key = paper.doi.casefold().removeprefix("https://doi.org/")
+    options = [*primary, *VERIFIED_VERSIONS.get(key, ())]
+    return list({url: version for url, version in options}.items())[:5]
+
+
 def import_paper(folder, paper):
     folder.mkdir(parents=True, exist_ok=True)
     with IMPORT_LOCK:
@@ -253,22 +283,24 @@ def import_paper(folder, paper):
             repr(sorted(aliases)).encode()
         ).hexdigest()[:20]
         md = folder / (key + ".md")
+        candidates = public_versions(paper)
         if (
             existing
             and md.is_file()
-            and (existing["status"] == "full_text" or not paper.pdf)
+            and (existing["status"] == "full_text" or not candidates)
         ):
             return dict(existing, already_present=True)
         text, pdf, reason = "", None, ""
-        candidates = tuple(dict.fromkeys(filter(None, (paper.pdf, *paper.pdf_alternatives))))[:3]
+        version = ""
         reasons = []
-        for source in candidates:
+        for source, label in candidates:
             try:
                 pdf = fetch_pdf(source)
                 text = parse_document("paper.pdf", pdf)
                 if not text.strip():
                     raise ValueError("PDF 未提取到正文")
                 paper.pdf = source
+                version = label
                 break
             except (ValueError, httpx.HTTPError, OSError) as error:
                 text = ""
@@ -282,6 +314,7 @@ def import_paper(folder, paper):
             **asdict(paper),
             "id": key,
             "status": status,
+            "pdf_version": version,
             "note": reason,
             "aliases": sorted(
                 aliases | {tuple(a) for a in (existing or {}).get("aliases", [])}
@@ -290,8 +323,9 @@ def import_paper(folder, paper):
         if text:
             atomic_write(folder / (key + ".pdf"), pdf)
         if text or paper.abstract:
-            scope = "全文" if text else "仅摘要，不含全文"
-            body = f"# {paper.title}\n\n来源：{paper.url}\n\n内容范围：{scope}\n\n{text or paper.abstract}"
+            scope = f"全文 · {version}" if text else "仅摘要，不含全文"
+            pdf_source = f"\n\n全文地址：{paper.pdf}" if text else ""
+            body = f"# {paper.title}\n\n来源：{paper.url}{pdf_source}\n\n内容范围：{scope}\n\n{text or paper.abstract}"
             atomic_write(md, body.encode("utf8"))
         atomic_write(
             folder / (key + ".json"),

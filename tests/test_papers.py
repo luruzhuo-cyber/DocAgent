@@ -87,3 +87,17 @@ class PaperTests(unittest.TestCase):
         ) as get:
             self.assertEqual(search_arxiv("causal inference"), [])
             self.assertEqual(get.call_count, 2)
+
+    def test_verified_working_paper_fallback_labels_actual_version(self):
+        with tempfile.TemporaryDirectory() as root:
+            paper = Paper("Nonrandom Exposure to Exogenous Shocks", "Abstract", "OpenAlex",
+                          "https://doi.org/10.3982/ECTA19367", doi="10.3982/ECTA19367",
+                          pdf="https://pmc.ncbi.nlm.nih.gov/example.pdf")
+            with patch("docagent.papers.fetch_pdf", side_effect=[ValueError("HTML"), ValueError("HTML"), b"%PDF-institution"]) as download, patch(
+                "docagent.papers.parse_document", return_value="## 第 1 页\n公开版本"
+            ):
+                record = import_paper(Path(root), paper)
+            self.assertEqual(download.call_count, 3)
+            self.assertEqual(record["status"], "full_text")
+            self.assertIn("BFI 工作论文版", record["pdf_version"])
+            self.assertIn(record["pdf"], (Path(root) / (record["id"] + ".md")).read_text(encoding="utf8"))
