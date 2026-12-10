@@ -90,7 +90,9 @@ def tokens(text):
 
 
 class Retriever:
-    def __init__(self, settings=None, mode=None, strategy="structural"):
+    def __init__(
+        self, settings=None, mode=None, strategy="structural", include_samples=True
+    ):
         self.settings = settings if not isinstance(settings, list) else None
         self.mode = mode or getattr(settings, "retrieval_mode", "bm25")
         if self.mode not in ("bm25", "dense", "hybrid"):
@@ -102,8 +104,13 @@ class Retriever:
                 c
                 for p in sorted(
                     [
-                        *Path(settings.corpus_dir).glob("*.md"),
+                        *(
+                            Path(settings.corpus_dir).glob("*.md")
+                            if include_samples
+                            else []
+                        ),
                         *(Path(settings.corpus_dir) / "uploads").glob("*.md"),
+                        *(Path(settings.corpus_dir) / "papers").glob("paper-*.md"),
                     ]
                 )
                 for c in chunk_text(p.read_text(encoding="utf-8"), p.name, strategy)
@@ -120,6 +127,20 @@ class Retriever:
                 }
                 for chunk in self.chunks:
                     chunk["source"] = sources.get(chunk["document"], chunk["document"])
+        self.paper_metadata = {}
+        if self.settings is not None:
+            folder = Path(self.settings.corpus_dir) / "papers"
+            self.paper_metadata = {
+                p.with_suffix(".md").name: json.loads(p.read_text(encoding="utf8"))
+                for p in folder.glob("paper-*.json")
+            }
+            for chunk in self.chunks:
+                paper = self.paper_metadata.get(chunk["document"])
+                if paper:
+                    chunk["source"] = paper["url"]
+                    chunk["content_scope"] = paper["status"]
+                    if paper["status"] == "abstract":
+                        chunk["section"] = "仅摘要 · " + chunk["section"]
         self.docs = [Counter(tokens(c["text"])) for c in self.chunks]
         self.df = Counter(t for d in self.docs for t in d)
         self.lengths = [sum(d.values()) for d in self.docs]

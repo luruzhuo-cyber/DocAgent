@@ -66,3 +66,14 @@ DOCX 提取普通段落、标题和表格。PDF 提取文字层并保留页码�
 图片 PNG、JPEG、WebP 使用本机 Tesseract OCR，需要把 tesseract 加入 PATH 并安装 chi_sim 和 eng 语言包。可通过 OCR_LANG 修改语言。纯扫描 PDF 请先转图片。本地解析后的文本保存在 corpus/uploads/，已被 Git 忽略。
 删除上传文档会使后续请求重新加载索引。已开始的请求使用各自的索引快照。
 Agent 的 list_documents 查看库内文件，search_docs 和 read_section 使用解析后的文字。首页可以恢复既有会话并查看新产生的工具轨迹。此版本仍为本机单用户服务，调用云模型时，检索到的证据会发送给配置的模型服务。
+
+## 联网搜集论文
+
+在统一聊天框输入“帮我联网找两篇四足机器人步态控制论文并入库”。
+检索 Agent 生成学术查询，程序并行访问 arXiv 和 OpenAlex，筛选 Agent 最多选择五篇。
+去重参考 DOI、arXiv 基础 ID 和规范化标题。界面左侧“科研文献”显示全文已入库、仅摘要或仅书目。
+有公开 PDF 时，从当前支持的学术域名下载，大小上限 20 MB，沿用现有 PDF 解析和页码标记。
+arXiv 发生网络超时或临时服务错误时最多重试一次，OpenAlex 的结果仍可独立返回。全文下载按顺序尝试最多三个受支持的公开地址，包括 OpenAlex 提供的开放仓储与预印本位置。没有可读的全文时保存可用摘要。仅书目记录可在文献列表查看，全文检索索引只包含实际取得的文字。
+下载失败原因与来源状态见工具结果。可选在 .env 设置 OPENALEX_API_KEY，配置后重启。
+文献原件、元数据和解析文本都在 corpus/papers 下，由 Git 忽略。
+流程借鉴 https://github.com/scitex-ai/scitex-scholar 的发现、去重和下载分层。

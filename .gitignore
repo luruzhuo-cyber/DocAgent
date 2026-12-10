@@ -234,3 +234,5 @@ data/
 .model-cache/
 private-evidence/
 /corpus/uploads/
+/corpus/papers/
+/corpus/.library.json
